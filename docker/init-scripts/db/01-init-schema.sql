@@ -32,3 +32,48 @@ INSERT
         FROM
           health
       );
+
+-- -------------------------
+-- trace_state
+-- Current projected state of a distributed flow, keyed by trace_id.
+-- One row per trace; updated as events arrive.
+-- -------------------------
+CREATE
+  TABLE
+    IF NOT EXISTS trace_state(
+      trace_id VARCHAR(255) PRIMARY KEY,
+      status VARCHAR(32) NOT NULL,
+      last_event_name VARCHAR(255) NOT NULL,
+      last_event_result VARCHAR(16) NOT NULL,
+      next_expected_event VARCHAR(255),
+      next_expected_before TIMESTAMPTZ,
+      events_received INTEGER NOT NULL DEFAULT 0,
+      completed BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+-- -------------------------
+-- event
+-- Append-only history of every received event.
+-- event_id is unique to support idempotent ingestion.
+-- -------------------------
+CREATE
+  TABLE
+    IF NOT EXISTS event(
+      id UUID PRIMARY KEY,
+      event_id VARCHAR(255) NOT NULL UNIQUE,
+      trace_id VARCHAR(255) NOT NULL REFERENCES trace_state(trace_id),
+      event_name VARCHAR(255) NOT NULL,
+      result VARCHAR(16) NOT NULL,
+      occurred_at TIMESTAMPTZ NOT NULL,
+      next_expected_event VARCHAR(255),
+      next_event_ttl_seconds INTEGER,
+      final_event BOOLEAN NOT NULL DEFAULT FALSE,
+      metadata JSONB,
+      received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+CREATE
+  INDEX IF NOT EXISTS idx_event_trace_id ON
+  event(trace_id);
