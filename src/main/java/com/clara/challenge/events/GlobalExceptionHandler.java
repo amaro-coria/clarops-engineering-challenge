@@ -1,42 +1,50 @@
 package com.clara.challenge.events;
 
-import java.time.Instant;
+import java.net.URI;
+import java.util.List;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
-/** Translates domain and validation errors into compact JSON error responses. */
+/**
+ * Maps domain and validation errors to RFC-7807 {@code application/problem+json} responses.
+ * Standard Spring exceptions (validation, unreadable body) are handled by the base class.
+ */
 @RestControllerAdvice
-public class GlobalExceptionHandler {
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
-  /** Minimal error body returned to clients. */
-  public record ApiError(Instant timestamp, int status, String error, String message) {}
+  private static final String ERROR_BASE = "https://clarops.challenge/errors/";
 
   @ExceptionHandler(TraceNotFoundException.class)
-  public ResponseEntity<ApiError> handleNotFound(TraceNotFoundException ex) {
-    return build(HttpStatus.NOT_FOUND, ex.getMessage());
+  public ProblemDetail handleNotFound(TraceNotFoundException ex) {
+    ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+    problem.setTitle("Trace not found");
+    problem.setType(URI.create(ERROR_BASE + "trace-not-found"));
+    return problem;
   }
 
-  @ExceptionHandler(MethodArgumentNotValidException.class)
-  public ResponseEntity<ApiError> handleValidation(MethodArgumentNotValidException ex) {
-    String message =
+  @Override
+  protected ResponseEntity<Object> handleMethodArgumentNotValid(
+      MethodArgumentNotValidException ex,
+      HttpHeaders headers,
+      HttpStatusCode status,
+      WebRequest request) {
+    ProblemDetail problem =
+        ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Request validation failed");
+    problem.setTitle("Invalid request");
+    problem.setType(URI.create(ERROR_BASE + "validation"));
+    List<String> errors =
         ex.getBindingResult().getFieldErrors().stream()
             .map(error -> error.getField() + " " + error.getDefaultMessage())
-            .findFirst()
-            .orElse("Invalid request");
-    return build(HttpStatus.BAD_REQUEST, message);
-  }
-
-  @ExceptionHandler(HttpMessageNotReadableException.class)
-  public ResponseEntity<ApiError> handleUnreadable(HttpMessageNotReadableException ex) {
-    return build(HttpStatus.BAD_REQUEST, "Malformed or unreadable request body");
-  }
-
-  private ResponseEntity<ApiError> build(HttpStatus status, String message) {
-    ApiError body = new ApiError(Instant.now(), status.value(), status.getReasonPhrase(), message);
-    return ResponseEntity.status(status).body(body);
+            .toList();
+    problem.setProperty("errors", errors);
+    return ResponseEntity.badRequest().body(problem);
   }
 }
