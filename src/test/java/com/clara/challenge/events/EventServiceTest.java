@@ -75,6 +75,14 @@ class EventServiceTest {
 
   private IngestEventRequest request(String eventId, String traceId) {
     return new IngestEventRequest(
-        eventId, traceId, "APPLICATION_RECEIVED", EventResult.SUCCESS, NOW, null, null, false, null);
+        eventId,
+        traceId,
+        "APPLICATION_RECEIVED",
+        EventResult.SUCCESS,
+        NOW,
+        null,
+        null,
+        false,
+        null);
   }
 }

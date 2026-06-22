@@ -36,8 +36,7 @@ public class GlobalExceptionHandler {
   }
 
   private ResponseEntity<ApiError> build(HttpStatus status, String message) {
-    ApiError body =
-        new ApiError(Instant.now(), status.value(), status.getReasonPhrase(), message);
+    ApiError body = new ApiError(Instant.now(), status.value(), status.getReasonPhrase(), message);
     return ResponseEntity.status(status).body(body);
   }
 }

@@ -65,7 +65,7 @@ CREATE
       event_id VARCHAR(255) NOT NULL UNIQUE,
       trace_id VARCHAR(255) NOT NULL REFERENCES trace_state(trace_id),
       event_name VARCHAR(255) NOT NULL,
-      result VARCHAR(16) NOT NULL,
+      RESULT VARCHAR(16) NOT NULL,
       occurred_at TIMESTAMPTZ NOT NULL,
       next_expected_event VARCHAR(255),
       next_event_ttl_seconds INTEGER,

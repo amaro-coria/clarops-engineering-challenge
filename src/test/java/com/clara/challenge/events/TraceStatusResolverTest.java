@@ -67,7 +67,8 @@ class TraceStatusResolverTest {
   void shouldAdvance_whenExpectedEventArrivesOnTime() {
     TraceState state = waitingState("RULES_EVALUATED", T0.plusSeconds(120));
     EventRecord event =
-        event("RULES_EVALUATED", EventResult.SUCCESS, "DECISION_MADE", 60, false, T0.plusSeconds(60));
+        event(
+            "RULES_EVALUATED", EventResult.SUCCESS, "DECISION_MADE", 60, false, T0.plusSeconds(60));
 
     resolver.applyEvent(state, event);
 
@@ -108,8 +109,7 @@ class TraceStatusResolverTest {
   @Test
   void shouldAdvance_whenErrorResultEventDefinesNextEvent() {
     TraceState state = newState();
-    EventRecord event =
-        event("RULES_EVALUATED", EventResult.ERROR, "MANUAL_REVIEW", 90, false, T0);
+    EventRecord event = event("RULES_EVALUATED", EventResult.ERROR, "MANUAL_REVIEW", 90, false, T0);
 
     resolver.applyEvent(state, event);
 
