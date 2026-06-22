@@ -212,3 +212,17 @@ tested directly. `EventService` is tested with mocked repositories for idempoten
 - `EventServiceTest` — duplicate `eventId` idempotency and unknown-trace behavior.
 - Hurl — end-to-end validation through the public HTTP contract.
 
+## Maximalist additions (this branch)
+
+This branch layers a few production-leaning extras on top of the MVP:
+
+- **RFC-7807 error responses.** `GlobalExceptionHandler` extends `ResponseEntityExceptionHandler`
+  and returns `application/problem+json` for 404 (unknown trace) and 400 (validation, with the
+  failing fields under an `errors` property).
+- **Metadata search.** `GET /api/events?metadataKey=country&metadataValue=MX` returns events whose
+  top-level `metadata` field matches, using a `jsonb` query (`metadata ->> :key = :value`).
+- **OpenAPI / Swagger UI.** Provided by springdoc; available at `/api/swagger-ui/index.html` and
+  `/api/v3/api-docs`.
+- **Observability.** Actuator exposes `health` (with component details), `info`, `metrics`,
+  `mappings`, `beans` and `env` under `/api/actuator`.
+
