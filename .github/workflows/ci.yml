@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - feat/event-watchdog
+      - feat/event-watchdog-maximalist
+
+jobs:
+  build-and-test:
+    name: Compile and run tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: clarops
+          POSTGRES_PASSWORD: CHANGE_ME
+          POSTGRES_DB: clarops_challenge
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clarops -d clarops_challenge"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # The PostgreSQL service container replaces the local Docker Compose stack in CI.
+      SPRING_DOCKER_COMPOSE_ENABLED: "false"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Initialize database schema
+        env:
+          PGPASSWORD: CHANGE_ME
+        run: psql -h localhost -U clarops -d clarops_challenge -f docker/init-scripts/db/01-init-schema.sql
+
+      - name: Compile
+        run: ./mvnw -B -ntp compile
+
+      - name: Run tests
+        run: ./mvnw -B -ntp test
