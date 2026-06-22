@@ -32,4 +32,16 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,mappings
+        include: health,info,metrics,mappings,beans,env
+  endpoint:
+    health:
+      show-details: always
+      show-components: always
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: Distributed Event Watchdog
+    description: Tracks distributed flows by traceId with TTL expiration
