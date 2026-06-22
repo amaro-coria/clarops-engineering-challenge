@@ -1,80 +1,36 @@
-# Distributed Event Watchdog Challenge
+# Distributed Event Watchdog
 
-## Context
+A small Spring Boot service that ingests distributed events, tracks the state of a flow by
+`traceId`, and reports whether the flow is `STARTED`, `WAITING_OTHER_EVENT`, `TTL_EXPIRED_FOR_EVENT`
+or `COMPLETED`.
 
-In Clarops, some operational flows are distributed across multiple services. Each service may emit events when it completes an action. In many cases, after one event is received, another event is expected to arrive within a specific time window.
+The original challenge brief is preserved in [CHALLENGE.md](CHALLENGE.md). Setup details for the
+base project are in [SETUP.md](SETUP.md).
 
-The goal of this challenge is to build a small service that receives distributed events, tracks the state of a flow by `traceId`, and reports whether the flow is started, waiting for another event, completed, or expired because an expected event did not arrive within the configured TTL.
+## Problem understanding
 
-This challenge is intentionally small in scope, but some requirements are intentionally open. We want to understand how you analyze ambiguity, define assumptions, split development work into tasks, use AI tools, and make technical decisions.
+Services emit events that belong to a shared flow (`traceId`). An event can declare the next event
+it expects and how long to wait for it (`nextEventTtlSeconds`). The watchdog must:
 
-You may use AI tools such as ChatGPT, Claude, Cursor, Copilot, or similar.
+- create the trace on the first event;
+- move it to `WAITING_OTHER_EVENT` while a next event is expected and its deadline has not passed;
+- report `TTL_EXPIRED_FOR_EVENT` when the expected event does not arrive in time;
+- move it to `COMPLETED` when an event is marked `finalEvent = true`.
 
----
+Expiration is evaluated lazily when the status is read, so no scheduler or background job is needed.
 
-## Running the Project
+## Endpoints
 
-For setup and run instructions see **[SETUP.md](SETUP.md)**.
+| Method |              Path              |              Description              |
+|--------|--------------------------------|---------------------------------------|
+| `POST` | `/api/events`                  | Ingest an event for a trace.          |
+| `GET`  | `/api/traces/{traceId}/status` | Return the current status of a trace. |
 
----
+> The application uses the context path `/api` (see `application.yaml`).
 
-## Expected Duration
+### POST /api/events
 
-This challenge is designed to be completed in **3 to 4 hours**.
-
-We do not expect a production-ready system. We expect a clear, functional MVP with good analysis, documented trade-offs, meaningful tests, and a reasonable implementation.
-
----
-
-## Repository Notes
-
-The repository already includes the base setup required to run with:
-
-- Spring Boot
-- PostgreSQL
-- Basic application structure
-- Database connectivity
-- An existing endpoint that reads information from the database
-
-You should build your solution on top of the existing project.
-
-You do **not** need to add Kafka, SQS, Pub/Sub, Flyway, Liquibase, Docker, or any external event infrastructure.
-
----
-
-# Goal
-
-Build a service with two endpoints:
-
-```
-POST /events
-GET /traces/{traceId}/status
-```
-
-The service must:
-
-1. Receive events associated with a `traceId`.
-2. Track the current state of the distributed flow.
-3. Allow an event to define the next expected event and the TTL to wait for it.
-4. Allow an event to indicate that the flow has finished.
-5. Return the current status of the flow by `traceId`.
-6. Detect TTL expiration when the expected next event does not arrive on time.
-
----
-
-# Functional Requirements
-
-## 1. Receive Events
-
-The service must expose:
-
-```
-POST /events
-```
-
-This endpoint receives an event related to a distributed flow.
-
-### Request Body Contract
+Request:
 
 ```json
 {
@@ -86,63 +42,11 @@ This endpoint receives an event related to a distributed flow.
   "nextExpectedEvent": "RULES_EVALUATED",
   "nextEventTtlSeconds": 120,
   "finalEvent": false,
-  "metadata": {
-    "country": "MX",
-    "entityId": "company-123"
-  }
+  "metadata": { "country": "MX", "entityId": "company-123" }
 }
 ```
 
-### Field Description
-
-|         Field         |   Type   | Required |                            Description                             |
-|-----------------------|----------|----------|--------------------------------------------------------------------|
-| `eventId`             | string   | Yes      | Unique identifier of the event.                                    |
-| `traceId`             | string   | Yes      | Identifier of the distributed flow.                                |
-| `eventName`           | string   | Yes      | Name of the event being reported.                                  |
-| `result`              | string   | Yes      | Result of the event. Allowed values: `SUCCESS`, `ERROR`.           |
-| `occurredAt`          | datetime | Yes      | Date and time when the event occurred.                             |
-| `nextExpectedEvent`   | string   | No       | Name of the next event expected for this trace.                    |
-| `nextEventTtlSeconds` | number   | No       | Maximum number of seconds to wait for the next expected event.     |
-| `finalEvent`          | boolean  | No       | Indicates whether this event completes the flow. Default: `false`. |
-| `metadata`            | object   | No       | Flexible metadata associated with the event.                       |
-
----
-
-## 2. Query Trace Status
-
-The service must expose:
-
-```
-GET /traces/{traceId}/status
-```
-
-This endpoint returns the current state of the flow associated with the given `traceId`.
-
-The status must be calculated based on the received events and the TTL of the next expected event.
-
-The service does **not** need to implement a scheduler or background job. TTL expiration may be evaluated when the status endpoint is called.
-
----
-
-# Trace Statuses
-
-The service must support the following statuses:
-
-|         Status          |                                               Description                                                |
-|-------------------------|----------------------------------------------------------------------------------------------------------|
-| `STARTED`               | The first event was received, but there is no next expected event defined and the flow is not completed. |
-| `WAITING_OTHER_EVENT`   | The latest event defined a next expected event and its TTL has not expired yet.                          |
-| `TTL_EXPIRED_FOR_EVENT` | The expected next event did not arrive before the configured TTL expired.                                |
-| `COMPLETED`             | A received event marked the flow as completed using `finalEvent = true`.                                 |
-
----
-
-# Status Response Contract
-
-The exact response structure is part of the design you must define.
-
-However, the response should include enough information to understand the current state of the trace, such as:
+Response `201 Created`:
 
 ```json
 {
@@ -156,301 +60,120 @@ However, the response should include enough information to understand the curren
 }
 ```
 
-You may add or remove fields if your design justifies it. Please document your decision.
+### GET /api/traces/{traceId}/status
 
----
+Response `200 OK` uses the same body as above. An unknown `traceId` returns `404`:
 
-# Expected Behavior
-
-## First Event
-
-When the first event for a `traceId` is received, the service must create the trace state.
-
-The resulting status depends on the event:
-
-- If the event defines a next expected event and TTL, the trace should move to `WAITING_OTHER_EVENT`.
-- If the event does not define a next expected event and is not final, the trace should remain in `STARTED`.
-- If the event is marked as final, the trace should move to `COMPLETED`.
-
----
-
-## Waiting for Another Event
-
-When an event defines `nextExpectedEvent` and `nextEventTtlSeconds`, the trace should wait for that event until the TTL expires.
-
-You must decide and document how the TTL is calculated.
-
-For example, you may calculate it from:
-
-- `occurredAt`
-- the time the service received the event
-- another approach you consider better for this MVP
-
----
-
-## Expected Event Arrives
-
-If the next received event matches the expected event, the trace should advance.
-
-The new event may:
-
-- define another expected event;
-- complete the flow;
-- leave the flow in another valid state according to your design.
-
----
-
-## TTL Expiration
-
-If the expected event does not arrive within the configured TTL, the trace status must be reported as:
-
-```
-TTL_EXPIRED_FOR_EVENT
+```json
+{
+  "timestamp": "2026-06-15T10:05:00Z",
+  "status": 404,
+  "error": "Not Found",
+  "message": "No trace found for traceId: trace-123"
+}
 ```
 
-A real alerting system is not required. For this MVP, the expired status is enough to represent the alert.
+Validation errors (missing required field, invalid `result`, negative TTL, malformed body) return
+`400` with the same error shape.
 
----
+## Status model
 
-## Final Event
+|         Status          |                                Meaning                                 |
+|-------------------------|------------------------------------------------------------------------|
+| `STARTED`               | An event was received that defines no next event and is not final.     |
+| `WAITING_OTHER_EVENT`   | The latest event defined a next event and its deadline has not passed. |
+| `TTL_EXPIRED_FOR_EVENT` | The expected event did not arrive before the deadline.                 |
+| `COMPLETED`             | An event marked the flow as final (`finalEvent = true`).               |
 
-If an event is received with `finalEvent = true`, the trace must be marked as:
+### How TTL is calculated
 
-```
-COMPLETED
-```
+The deadline is `occurredAt + nextEventTtlSeconds` (`nextExpectedBefore`). It is derived from the
+event's own timestamp rather than the server clock, which keeps behavior deterministic and lets the
+expiration path be tested without waiting in real time.
 
-A completed trace should not be reported as expired.
+Expiration is computed on read: a trace stored as `WAITING_OTHER_EVENT` whose `nextExpectedBefore`
+is in the past is reported as `TTL_EXPIRED_FOR_EVENT`.
 
----
+## Data model
 
-## Event Result
+Two tables in schema `clarops_challenge_schema` (DDL in
+`docker/init-scripts/db/01-init-schema.sql`):
 
-The event result must support:
+- **`trace_state`** — one row per trace holding the current projection (status, last event, next
+  expectation and deadline, `events_received`, `completed`). This answers the status query in a
+  single primary-key lookup.
+- **`event`** — append-only history of every received event. `event_id` is `UNIQUE` to enforce
+  idempotency, `trace_id` is indexed and references `trace_state`, and `metadata` is stored as
+  `jsonb`.
 
-```
-SUCCESS
-ERROR
-```
+Storing both a projection and the history keeps reads cheap while retaining a full audit trail.
 
-The `result` indicates the outcome of the event, not necessarily the overall status of the trace.
+## Assumptions and decisions
 
-For example, a flow may be completed with a final event whose result is `ERROR`.
+These are the intentionally open questions and how they were resolved:
 
----
+|                   Topic                   |                                                     Decision                                                     |
+|-------------------------------------------|------------------------------------------------------------------------------------------------------------------|
+| TTL basis                                 | Computed from `occurredAt`, not server receive time (deterministic and testable).                                |
+| Duplicate `eventId`                       | Idempotent: the event is a no-op and the current state is returned. Enforced by a unique constraint.             |
+| Unexpected `eventName` while waiting      | Recorded for audit and counted, but the trace keeps waiting for the originally expected event.                   |
+| Expected event arrives after the deadline | Recorded but does not resurrect the flow; the status stays `TTL_EXPIRED_FOR_EVENT`.                              |
+| Events after `COMPLETED`                  | Recorded and counted, but the terminal status does not change. A completed trace is never reported expired.      |
+| `result = ERROR`                          | Treated as the event outcome, not the trace outcome: an `ERROR` event can still define a next event or be final. |
+| First event is final                      | Trace goes straight to `COMPLETED`. `finalEvent` wins over `nextExpectedEvent` if both are present.              |
+| `metadata`                                | Stored as `jsonb`.                                                                                               |
+| Consistency                               | Each event is applied in a single `@Transactional` method; the projection is the single source of truth.         |
+| Unknown `traceId`                         | `404 Not Found`.                                                                                                 |
 
-# Database Requirement
+## Trade-offs
 
-You must define the database schema required for your solution.
+- **Lazy expiration** avoids a scheduler but means the expired status only materializes when the
+  trace is read. That is sufficient for this MVP.
+- **`occurredAt`-based TTL** trusts the producer's clock. A real system might prefer receive time or
+  a hybrid; the resolver isolates this rule so it is easy to change.
+- **Expiration and completion are terminal.** Late or post-completion events are kept for audit but
+  never change a terminal status, which keeps the state machine simple and predictable.
+- **`events_received` counts accepted events.** Unexpected and late events are counted (they were
+  received and stored), but a re-delivered `eventId` is a no-op and does not increment the counter.
 
-One of your development tasks must be:
+## How to run
 
-> Define the DDL for the data model and include the initialization script inside the `docker/init-scripts/db/` folder.
+Prerequisites: Java 21, Docker, and the `docker/.env` file (see [SETUP.md](SETUP.md)):
 
-You do **not** need to use Flyway, Liquibase, or any similar migration tool. A plain SQL initialization script is enough.
-
-Your schema should support the behavior required by the challenge. You are expected to make and document your own decisions regarding:
-
-- tables;
-- columns;
-- constraints;
-- indexes;
-- whether to store event history, current trace state, or both;
-- how to store `metadata`.
-
----
-
-# Open Questions
-
-Some requirements are intentionally open. You are expected to identify them, make reasonable decisions, and document your assumptions.
-
-Please include these decisions in your `README.md`.
-
-Examples of open questions:
-
-1. What should happen if the same `eventId` is received more than once?
-2. What should happen if an event arrives with a different `eventName` than the currently expected event?
-3. What should happen if the expected event arrives after the TTL already expired?
-4. Should TTL be calculated from `occurredAt` or from the time the event was received by the service?
-5. Should a completed trace accept more events?
-6. What should happen if the first event is also a final event?
-7. What should happen if an event with `result = ERROR` defines a next expected event?
-8. Should `metadata` be stored as JSON, structured columns, or ignored?
-9. How should the service avoid inconsistent trace states?
-10. What should be returned when querying a `traceId` that does not exist?
-
-There is no single correct answer for all of these. We care about your reasoning, trade-offs, and implementation quality.
-
----
-
-# Required Deliverables
-
-Your submitted fork must include:
-
-1. Functional code.
-2. Database schema DDL.
-3. SQL initialization script inside the `docker/init-scripts/db/` folder.
-4. `README.md` updated with:
-   - problem understanding;
-   - assumptions;
-   - technical decisions;
-   - trade-offs;
-   - how to run the project;
-   - how to run the Hurl tests;
-   - request and response examples.
-5. `TASKS.md` with the tasks used during development.
-6. `AI_USAGE.md` with the AI tools and prompts used.
-7. Unit tests.
-8. Hurl end-to-end tests covering the expected use cases.
-9. All Hurl tests must pass successfully.
-
----
-
-Submission Instructions
-
-# TASKS.md Requirement
-
-The `TASKS.md` file is important.
-
-We want to understand how you split the problem before implementing it, especially if you use an LLM to help you write the code.
-
-A good task breakdown should avoid vague instructions such as:
-
-```
-Implement the whole challenge.
+```bash
+cp docker/example.env docker/.env
+./mvnw spring-boot:run
 ```
 
-or:
+Spring Boot starts the PostgreSQL container automatically and runs the init script. Verify:
 
-```
-Create the watchdog service.
-```
-
-Those tasks are too broad and may cause an LLM to infer too much, spend more time, produce unnecessary code, or use more tokens than needed.
-
-Instead, prefer small and explicit tasks.
-
-Example:
-
-```markdown
-# Tasks
-
-## Task 1 — Define data model and DDL
-
-- Define the tables required to support the solution.
-- Define constraints and indexes.
-- Add SQL initialization script under `docker/init-scripts/db/`.
-
-## Task 2 — Implement event ingestion contract
-
-- Create the request contract for `POST /events`.
-- Validate required fields.
-- Persist the received event.
-- Create or update trace state.
-
-## Task 3 — Implement trace status logic
-
-- Implement the logic to return `STARTED`, `WAITING_OTHER_EVENT`, `TTL_EXPIRED_FOR_EVENT`, or `COMPLETED`.
-- Define how TTL is calculated.
-- Document edge-case decisions.
-
-## Task 4 — Implement status endpoint
-
-- Create `GET /traces/{traceId}/status`.
-- Return the current trace state.
-- Handle unknown `traceId`.
-
-## Task 5 — Add tests
-
-- Add unit tests for the core state transition logic.
-- Add Hurl tests for at least two end-to-end scenarios.
+```bash
+curl http://localhost:8080/api/health   # -> clarops sr engineer challenge
 ```
 
-You may define your own tasks. The important part is that they are clear, scoped, and useful for development.
+Run the unit tests:
 
----
-
-# Unit Tests Requirement
-
-You must include unit tests.
-
-We do not expect unit tests to be randomly selected by an LLM. We expect you to define a clear testing standard and then use it consistently.
-
-Your unit tests should focus on the core business logic, especially:
-
-- first event creates the trace state;
-- event with next expected event moves the trace to `WAITING_OTHER_EVENT`;
-- TTL expiration returns `TTL_EXPIRED_FOR_EVENT`;
-- final event moves the trace to `COMPLETED`;
-- duplicate event behavior, if you choose to support it;
-- late event behavior, if you choose to support it.
-
-You do not need to test every possible edge case. We care more about whether your tests are meaningful, consistent, and aligned with your decisions.
-
----
-
-## Unit Test Prompt Requirement
-
-If you use AI to define or generate unit tests, you must include the prompt you used in `AI_USAGE.md`.
-
-The prompt should define a testing standard. It should not simply ask the LLM to “write any tests”.
-
-Avoid prompts like:
-
-```
-Write unit tests for this service.
+```bash
+./mvnw test
 ```
 
-Prefer prompts that define clear expectations, for example:
+## How to run the Hurl tests
 
-```
-Define unit tests for the Event Watchdog state transition service.
+With the application running:
 
-Use the following standard:
-- Test method names should follow: shouldExpectedBehavior_WhenCondition.
-- Each test should validate one business rule only.
-- Use Arrange / Act / Assert structure.
-- Avoid testing framework or Spring wiring unless necessary.
-- Focus on state transitions, TTL expiration, final event behavior, duplicate events, and late events.
-- Do not add tests for behavior not defined in the challenge unless clearly marked as an assumption.
-- For every test, explain which requirement or assumption it validates.
+```bash
+hurl --test \
+  --variable base_url=http://localhost:8080/api \
+  --variable run=$(uuidgen) \
+  --variable now=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+  hurl/*.hurl
 ```
 
-You may use your own standard. The important part is that your prompt makes the expected testing style explicit.
+The `run` variable gives each execution unique trace and event ids so the suite is repeatable
+against a persistent database; `now` provides a current timestamp for the WAITING scenarios.
 
----
-
-# E2E Validation with Hurl
-
-The Hurl tests are part of the official validation criteria for this challenge.
-
-We will use the Hurl end-to-end tests to validate the expected use cases implemented by the candidate. These tests are expected to run successfully in **100% of the covered scenarios**.
-
-The goal of the Hurl tests is to validate the service from the outside, using the public HTTP contract, not internal implementation details.
-
-The Hurl tests should validate behavior through the public HTTP API:
-
-```
-POST /events
-GET /traces/{traceId}/status
-```
-
-Do not rely on direct database queries for Hurl validation unless you clearly justify it.
-
----
-
-## Required Hurl Coverage
-
-At minimum, the Hurl tests must cover:
-
-1. A trace that starts and reaches `STARTED`.
-2. A trace that moves to `WAITING_OTHER_EVENT`.
-3. A trace that reaches `COMPLETED`.
-4. A trace that reaches `TTL_EXPIRED_FOR_EVENT`.
-
-If your implementation includes additional decisions, such as duplicate event handling, late event handling, or unexpected event handling, please include Hurl tests for those scenarios as well.
-
-A suggested folder structure is:
+The suite covers the four required statuses plus duplicate, unexpected, late and unknown-trace
+cases:
 
 ```
 hurl/
@@ -458,246 +181,34 @@ hurl/
   waiting-other-event-flow.hurl
   completed-flow.hurl
   ttl-expired-flow.hurl
+  duplicate-event.hurl
+  unexpected-event.hurl
+  late-event.hurl
+  unknown-trace.hurl
 ```
 
-Please include instructions in the README explaining how to run the Hurl tests.
+## Project structure
 
-Example:
-
-```bash
-hurl --test hurl/*.hurl
+```
+com.clara.challenge
+  config/      Clock bean, Jackson 3 JSON format mapper for Hibernate jsonb
+  events/
+    EventController          POST /events, GET /traces/{traceId}/status
+    EventService             transactional ingest and status query
+    TraceStatusResolver      pure state machine (transitions + lazy TTL)
+    TraceState, EventRecord  JPA entities (projection + history)
+    *Repository              Spring Data repositories
+    GlobalExceptionHandler   400 / 404 responses
+    dto/                     request, response, MapStruct mapper
 ```
 
----
+`TraceStatusResolver` holds the business rules and has no persistence or clock state, so it is unit
+tested directly. `EventService` is tested with mocked repositories for idempotency and not-found.
 
-# AI-Assisted Implementation
+## Tests
 
-You may use AI tools freely to implement this challenge.
+- `TraceStatusResolverTest` — state transitions, TTL expiration, final event, unexpected and late
+  events.
+- `EventServiceTest` — duplicate `eventId` idempotency and unknown-trace behavior.
+- Hurl — end-to-end validation through the public HTTP contract.
 
-This includes, but is not limited to:
-
-- data model design;
-- DDL definition;
-- Spring components;
-- controllers;
-- services;
-- repositories;
-- DTOs;
-- unit tests;
-- Hurl scripts;
-- documentation;
-- refactoring;
-- debugging.
-
-Using AI is allowed and expected.
-
-However, the candidate is responsible for understanding the final solution.
-
-During the technical interview, we may ask questions about any part of the implementation, including:
-
-- why the data model was designed that way;
-- why certain tables, columns, constraints, or indexes were created;
-- why a specific state transition was implemented;
-- how TTL expiration is calculated;
-- how duplicate events are handled;
-- how late events are handled;
-- how unexpected events are handled;
-- why certain unit tests were included or excluded;
-- why the Hurl scenarios were selected;
-- how the implementation would change with more time;
-- what parts were generated by AI and what parts were manually adjusted.
-
-The purpose is not to penalize AI usage. The purpose is to understand whether the candidate can reason about what the LLM produced and whether they can explain, validate, and challenge the generated code.
-
-Generated code is acceptable. Unexplained generated code is not.
-
----
-
-# AI_USAGE.md Requirement
-
-Please include an `AI_USAGE.md` file with:
-
-1. AI tools used.
-2. Main prompts used.
-3. Prompt used to define the unit test standard.
-4. Prompts used to generate or refine Hurl tests.
-5. What parts of the solution were generated or assisted by AI.
-6. Which AI suggestions you accepted.
-7. Which AI suggestions you rejected and why.
-8. Any important correction you made to the AI output.
-9. Any part of the generated code that required manual review or adjustment.
-
-Example structure:
-
-```markdown
-# AI Usage
-
-## Tools Used
-
-- Claude
-- ChatGPT
-- Cursor
-
-## Prompts
-
-### Prompt 1 — Requirement analysis
-
-> Help me identify edge cases for a service that receives distributed events and tracks TTL expiration for the next expected event.
-
-### Prompt 2 — Task breakdown
-
-> Split this challenge into small implementation tasks suitable for an LLM-assisted workflow. Avoid broad tasks that require too much inference.
-
-### Prompt 3 — Unit test standard
-
-> Define unit tests for the Event Watchdog state transition service.
->
-> Use the following standard:
-> - Test method names should follow: shouldExpectedBehavior_WhenCondition.
-> - Each test should validate one business rule only.
-> - Use Arrange / Act / Assert structure.
-> - Focus on state transitions and TTL expiration.
-> - Do not add tests for behavior not defined in the challenge unless clearly marked as an assumption.
-
-### Prompt 4 — Hurl E2E scenarios
-
-> Define Hurl end-to-end tests for the public HTTP contract of the Event Watchdog service.
->
-> Cover these scenarios:
-> - trace starts successfully;
-> - trace waits for another event;
-> - trace completes successfully;
-> - trace expires when the expected event does not arrive within TTL.
->
-> Validate only public API responses. Do not assert internal database details.
-
-## Accepted Suggestions
-
-- Example: Using lazy TTL evaluation in the status endpoint.
-- Example: Storing event metadata as JSON.
-
-## Rejected Suggestions
-
-- Example: Kafka-based implementation, because the challenge does not require real event infrastructure.
-- Example: Scheduler-based expiration, because lazy evaluation is enough for the MVP.
-
-## Manual Decisions
-
-- Example: TTL is calculated from `occurredAt`.
-- Example: Duplicate `eventId` returns a conflict response.
-- Example: A completed trace does not accept new events.
-```
-
----
-
-# Out of Scope
-
-The following items are not required:
-
-- Kafka, SQS, Pub/Sub, or any real message broker.
-- Scheduler or background job.
-- External alert notification system.
-- UI.
-- Authentication or authorization.
-- Docker changes, unless you consider them necessary.
-- Flyway, Liquibase, or database migration tools.
-- Multi-tenant support.
-- Multiple dynamic flow definitions.
-- Production-grade observability.
-- Distributed locks.
-- Retry mechanisms.
-
----
-
-# Submission Instructions
-
-Please submit your solution as a fork of this repository.
-
-## Expected Submission Format
-
-1. Fork this repository.
-2. Implement your solution in your fork.
-3. Push all required changes to your fork.
-4. Share the repository URL with the recruiting or interview team.
-
-If your fork is private, please make sure the required reviewers have access before submitting it.
-
-Do not submit the solution as a ZIP file unless explicitly requested by the team.
-
-## Submission Checklist
-
-Before submitting, please make sure your fork includes:
-
-- Functional implementation.
-- Database schema DDL.
-- SQL initialization script inside the `docker/init-scripts/db/` folder.
-- Updated `README.md`.
-- `TASKS.md`.
-- `AI_USAGE.md`.
-- Unit tests.
-- Hurl E2E tests.
-- Instructions to run the application.
-- Instructions to run the Hurl tests.
-- All covered Hurl scenarios passing successfully.
-
-The submitted repository should be self-contained enough for reviewers to run, inspect, and discuss during the technical interview.
-
-# Evaluation Criteria
-
-We will evaluate more than the final code.
-
-Because this challenge is designed to be completed in **3 to 4 hours**, we do not expect every area to be equally polished. Candidates should prioritize the most important parts first.
-
-## Highest-Weight Criteria
-
-The following criteria carry the most weight:
-
-| Priority |                    Criteria                    |                                                                       What we are looking for                                                                        |
-|----------|------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 1        | Requirement analysis and task breakdown        | Ability to identify ambiguity, define reasonable assumptions, and split the work into clear, scoped tasks that reduce unnecessary inference when using AI tools.     |
-| 2        | Core implementation and technical design       | A simple but coherent implementation of events, trace state, TTL expiration, and completion using a reasonable data model.                                           |
-| 3        | Validation and understanding of generated code | Hurl E2E tests passing for the expected use cases, meaningful unit tests, and ability to explain and defend implementation decisions during the technical interview. |
-
-## Full Evaluation Criteria
-
-|            Criteria             |                                       What we are looking for                                       |
-|---------------------------------|-----------------------------------------------------------------------------------------------------|
-| Requirement analysis            | Ability to identify ambiguity and define reasonable assumptions.                                    |
-| Task breakdown                  | Clear, scoped tasks that reduce unnecessary inference when using AI tools.                          |
-| Technical design                | Simple but coherent model for events, trace state, TTL, and completion.                             |
-| Database design                 | Reasonable DDL, constraints, indexes, and initialization script.                                    |
-| Implementation                  | Functional endpoints and correct core behavior.                                                     |
-| Unit tests                      | Meaningful tests focused on business rules and state transitions.                                   |
-| Hurl E2E tests                  | Public API validation for all expected use cases, with tests passing successfully.                  |
-| AI usage                        | Clear documentation of prompts, accepted suggestions, rejected suggestions, and manual corrections. |
-| Understanding of generated code | Ability to explain and defend implementation decisions during the technical interview.              |
-| Communication                   | Clear README, trade-offs, and explanation of decisions.                                             |
-
-A strong submission does not need to over-engineer the solution. A strong submission should show good judgment, a working core flow, clear validation, and ownership of the AI-assisted implementation.
-
----
-
-# Interview Follow-up
-
-After submitting the challenge, the technical interview may include questions about the implementation.
-
-The interviewer may ask the candidate to explain:
-
-- a specific class, function, or state transition;
-- a DDL decision;
-- a unit test;
-- a Hurl scenario;
-- a prompt used to generate part of the solution;
-- a trade-off documented in the README;
-- an edge case that was intentionally left out;
-- how the implementation would evolve with more time.
-
-The goal is to evaluate how the candidate works with AI-generated code, how they review it, how they reason about it, and whether they can take ownership of the final solution.
-
----
-
-# Final Notes
-
-Keep the solution simple.
-
-We are not looking for a perfect event-driven platform. We are looking for a small and thoughtful implementation that shows how you reason about distributed events, TTL expiration, ambiguous requirements, database modeling, AI-assisted development, task decomposition, and testing standards.
