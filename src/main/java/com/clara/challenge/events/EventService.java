@@ -1,10 +1,12 @@
 package com.clara.challenge.events;
 
 import com.clara.challenge.events.dto.EventMapper;
+import com.clara.challenge.events.dto.EventSummaryResponse;
 import com.clara.challenge.events.dto.IngestEventRequest;
 import com.clara.challenge.events.dto.TraceStatusResponse;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -57,6 +59,11 @@ public class EventService {
             .findById(traceId)
             .orElseThrow(() -> new TraceNotFoundException(traceId));
     return toResponse(state);
+  }
+
+  @Transactional(readOnly = true)
+  public List<EventSummaryResponse> findByMetadata(String key, String value) {
+    return eventRepository.findByMetadataField(key, value).stream().map(mapper::toSummary).toList();
   }
 
   private TraceStatusResponse toResponse(TraceState state) {

@@ -17,4 +17,6 @@ public interface EventMapper {
 
   @Mapping(target = "status", source = "resolvedStatus")
   TraceStatusResponse toResponse(TraceState state, TraceStatus resolvedStatus);
+
+  EventSummaryResponse toSummary(EventRecord event);
 }
