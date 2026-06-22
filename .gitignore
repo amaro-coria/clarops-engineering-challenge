@@ -33,3 +33,7 @@ build/
 
 ### Docker env secrets ###
 docker/.env
+
+### Internal tracking (not part of submission) ###
+IMPLEMENTATION_PLAN.md
+.mvn-central-settings.xml
